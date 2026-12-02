@@ -27,9 +27,9 @@ runs:
               github-pat: ${{ inputs.github_pat }}
 
         # Bot-opened PRs (e.g. daxmobile) have an author missing from the user map,
-        # so fall back to whoever applied the label.
+        # so fall back to whoever applied the label. Other lookup errors fail below.
         - name: Get label sender Asana ID
-          if: ${{ steps.get-pr-author-asana-id.outcome == 'failure' }}
+          if: ${{ steps.get-pr-author-asana-id.outputs.userNotFound == 'true' }}
           uses: ./native-github-asana-sync
           id: get-sender-asana-id
           with:
@@ -42,7 +42,12 @@ runs:
           shell: bash
           env:
               ASANA_USER_ID: ${{ steps.get-pr-author-asana-id.outputs.asanaUserId || steps.get-sender-asana-id.outputs.asanaUserId }}
-          run: echo "asanaUserId=$ASANA_USER_ID" >> "$GITHUB_OUTPUT"
+          run: |
+              if [ -z "$ASANA_USER_ID" ]; then
+                  echo "::error::Could not resolve an Asana user ID for the PR author"
+                  exit 1
+              fi
+              echo "asanaUserId=$ASANA_USER_ID" >> "$GITHUB_OUTPUT"
 
         - name: Find Asana Task in PR description
           uses: ./native-github-asana-sync

@@ -757,6 +757,7 @@ async function getAsanaUserID() {
                 if (ghUsername in userMap) {
                     core.setOutput('asanaUserId', userMap[ghUsername]);
                 } else {
+                    core.setOutput('userNotFound', 'true');
                     core.setFailed(`User ${ghUsername} not found in user map`);
                 }
             });
