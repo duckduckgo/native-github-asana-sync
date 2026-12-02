@@ -1214,7 +1214,8 @@ describe('GitHub Asana Sync Action', () => {
 
             expect(mockOctokitRequest).toHaveBeenCalled();
             expect(yaml.load).toHaveBeenCalled();
-            expect(core.setOutput).not.toHaveBeenCalled();
+            expect(core.setOutput).toHaveBeenCalledWith('userNotFound', 'true');
+            expect(core.setOutput).not.toHaveBeenCalledWith('asanaUserId', expect.anything());
             expect(core.setFailed).toHaveBeenCalledWith(`User ${unknownUser} not found in user map`);
         });
 
@@ -1231,7 +1232,7 @@ describe('GitHub Asana Sync Action', () => {
 
             expect(mockOctokitRequest).toHaveBeenCalled();
             expect(yaml.load).not.toHaveBeenCalled();
-            expect(core.setOutput).not.toHaveBeenCalled();
+            expect(core.setOutput).not.toHaveBeenCalled(); // no userNotFound, so callers don't fall back
             expect(core.setFailed).toHaveBeenCalledWith(error);
         });
     });

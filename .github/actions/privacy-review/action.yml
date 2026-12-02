@@ -20,10 +20,34 @@ runs:
     steps:
         - name: Get PR author Asana ID
           uses: ./native-github-asana-sync
-          id: get-author-asana-id
+          id: get-pr-author-asana-id
+          continue-on-error: true
           with:
               action: 'get-asana-user-id'
               github-pat: ${{ inputs.github_pat }}
+
+        # Bot-opened PRs (e.g. daxmobile) have an author missing from the user map,
+        # so fall back to whoever applied the label. Other lookup errors fail below.
+        - name: Get label sender Asana ID
+          if: ${{ steps.get-pr-author-asana-id.outputs.userNotFound == 'true' }}
+          uses: ./native-github-asana-sync
+          id: get-sender-asana-id
+          with:
+              action: 'get-asana-user-id'
+              github-pat: ${{ inputs.github_pat }}
+              github-username: ${{ github.event.sender.login }}
+
+        - name: Resolve triage owner Asana ID
+          id: get-author-asana-id
+          shell: bash
+          env:
+              ASANA_USER_ID: ${{ steps.get-pr-author-asana-id.outputs.asanaUserId || steps.get-sender-asana-id.outputs.asanaUserId }}
+          run: |
+              if [ -z "$ASANA_USER_ID" ]; then
+                  echo "::error::Could not resolve an Asana user ID for the PR author"
+                  exit 1
+              fi
+              echo "asanaUserId=$ASANA_USER_ID" >> "$GITHUB_OUTPUT"
 
         - name: Find Asana Task in PR description
           uses: ./native-github-asana-sync
@@ -78,7 +102,7 @@ runs:
                     body: 'Privacy Review task: https://app.asana.com/0/69071770703008/${{steps.create-review-task.outputs.taskId}}'
                   })
 
-        - name: Ping PR author in comment
+        - name: Ping triage owner in comment
           uses: ./native-github-asana-sync
           id: ping-pr-author-in-comment
           with:
