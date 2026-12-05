@@ -109,6 +109,17 @@ async function isTaskInProject(taskId, projectId) {
     }
 }
 
+// trigger-phrase holds one or more phrases, one per line. Each is matched
+// literally; an empty input matches any Asana URL.
+function triggerPhrasePattern(input) {
+    const phrases = input
+        .split('\n')
+        .map((phrase) => phrase.trim())
+        .filter(Boolean)
+        .map((phrase) => phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    return phrases.length ? `(?:${phrases.join('|')})` : '';
+}
+
 async function findAsanaTasks() {
     const triggerPhrase = core.getInput('trigger-phrase');
     // pull_request is present on PR / review / review_comment events; on
@@ -118,7 +129,7 @@ async function findAsanaTasks() {
         console.info('No pull request context available for task discovery');
         return [];
     }
-    const regexString = `${triggerPhrase}\\s*https:\\/\\/app.asana.com\\/(\\d+)\\/((\\d+)\\/)?(project\\/)?(?<project>\\d+)(\\/task)?\\/(?<task>\\d+).*?`;
+    const regexString = `${triggerPhrasePattern(triggerPhrase)}\\s*https:\\/\\/app.asana.com\\/(\\d+)\\/((\\d+)\\/)?(project\\/)?(?<project>\\d+)(\\/task)?\\/(?<task>\\d+).*?`;
     const specifiedProjectId = core.getInput('asana-project');
     const regex = new RegExp(regexString, 'g');
 
@@ -131,6 +142,12 @@ async function findAsanaTasks() {
 
         if (!taskId) {
             core.error(`Invalid Asana task URL${triggerPhrase ? ` after trigger-phrase ${triggerPhrase}` : ''}`);
+            continue;
+        }
+
+        // A body may link the same task under two phrases (e.g. Asana: and
+        // Task/Issue URL:); report it once so callers don't comment twice.
+        if (foundTasks.includes(taskId)) {
             continue;
         }
 
@@ -711,7 +728,7 @@ async function addTaskPRDescription() {
         .then((response) => {
             console.log(response.data.body);
             const body = response.data.body;
-            const asanaTaskMessage = `Task/Issue URL: https://app.asana.com/0/${projectId}/${taskId}/f`;
+            const asanaTaskMessage = `Asana: https://app.asana.com/0/${projectId}/${taskId}/f`;
             const updatedBody = `${asanaTaskMessage} \n\n ----- \n${body}`;
 
             githubClient

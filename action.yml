@@ -43,7 +43,7 @@ inputs:
         description: 'Asana ID of the user to whom the task should be assigned.'
         required: false
     trigger-phrase:
-        description: 'Prefix used to identify Asana tasks (URL). If not provided, any Asana URL in the text will be matched.'
+        description: 'Prefix used to identify Asana tasks (URL). Pass several prefixes one per line to accept any of them; each is matched literally. If not provided, any Asana URL in the text will be matched.'
         required: false
     user-map:
         description: 'JSON map of GitHub logins to Asana user GIDs, used by build-mention-comment and build-review-rerequest-comment to gate and render @-mentions. Optional; defaults to an empty map.'
