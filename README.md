@@ -73,7 +73,7 @@ When a Pull Request has been reviewed, it will look for an Asana task in the PR 
 
 ### `trigger-phrase`
 
-**Optional** Prefix before the task i.e ASANA TASK: https://app.asana.com/1/2/3/. If not provided, any Asana URL in the text will be matched.
+**Optional** Prefix before the task i.e ASANA TASK: https://app.asana.com/1/2/3/. Pass several prefixes one per line (e.g. `Asana:` and `Task/Issue URL:`) to accept any of them; each is matched literally and a task linked twice is returned once. If not provided, any Asana URL in the text will be matched.
 
 #### Example Usage
 
@@ -161,7 +161,7 @@ For PRs that are opened by members of the organisation, it will look for an Asan
 
 ### `trigger-phrase`
 
-**Optional** Prefix before the task i.e ASANA TASK: https://app.asana.com/1/2/3/. If not provided, any Asana URL in the text will be matched.
+**Optional** Prefix before the task i.e ASANA TASK: https://app.asana.com/1/2/3/. Pass several prefixes one per line (e.g. `Asana:` and `Task/Issue URL:`) to accept any of them; each is matched literally and a task linked twice is returned once. If not provided, any Asana URL in the text will be matched.
 
 ### `asana-project`
 
@@ -201,7 +201,7 @@ Adds one or more tasks to an Asana project and section. The action will look for
 
 ### `trigger-phrase`
 
-**Optional** Prefix before the task i.e ASANA TASK: https://app.asana.com/1/2/3/. If not provided, any Asana URL in the text will be matched.
+**Optional** Prefix before the task i.e ASANA TASK: https://app.asana.com/1/2/3/. Pass several prefixes one per line (e.g. `Asana:` and `Task/Issue URL:`) to accept any of them; each is matched literally and a task linked twice is returned once. If not provided, any Asana URL in the text will be matched.
 
 ### `asana-project`
 
@@ -394,7 +394,7 @@ Searches for an Asana URL in the PR description, given a prefix. Returns the Asa
 
 ### `trigger-phrase`
 
-**Optional** Prefix before the task i.e ASANA TASK: https://app.asana.com/1/2/3/. If not provided, any Asana URL in the text will be matched.
+**Optional** Prefix before the task i.e ASANA TASK: https://app.asana.com/1/2/3/. Pass several prefixes one per line (e.g. `Asana:` and `Task/Issue URL:`) to accept any of them; each is matched literally and a task linked twice is returned once. If not provided, any Asana URL in the text will be matched.
 
 #### Example Usage
 
@@ -425,7 +425,7 @@ Searches for Asana URLs in the PR description, given a prefix. Returns a comma-s
 
 ### `trigger-phrase`
 
-**Optional** Prefix before the task i.e ASANA TASK: https://app.asana.com/1/2/3/. If not provided, any Asana URL in the text will be matched.
+**Optional** Prefix before the task i.e ASANA TASK: https://app.asana.com/1/2/3/. Pass several prefixes one per line (e.g. `Asana:` and `Task/Issue URL:`) to accept any of them; each is matched literally and a task linked twice is returned once. If not provided, any Asana URL in the text will be matched.
 
 #### Example Usage
 
@@ -810,7 +810,7 @@ Looks for Asana task(s) linked in the PR description and sets custom field value
 
 ### `trigger-phrase`
 
-**Optional** Prefix before the task i.e ASANA TASK: https://app.asana.com/1/2/3/. If not provided, any Asana URL in the text will be matched.
+**Optional** Prefix before the task i.e ASANA TASK: https://app.asana.com/1/2/3/. Pass several prefixes one per line (e.g. `Asana:` and `Task/Issue URL:`) to accept any of them; each is matched literally and a task linked twice is returned once. If not provided, any Asana URL in the text will be matched.
 
 ### `custom-field-map`
 

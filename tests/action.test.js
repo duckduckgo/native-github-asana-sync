@@ -1147,7 +1147,7 @@ describe('GitHub Asana Sync Action', () => {
             await Promise.resolve();
 
             // Verify PATCH call
-            const expectedBody = `Task/Issue URL: https://app.asana.com/0/${mockAsanaProject}/${taskId}/f \n\n ----- \n${mockGithubPrData.data.body}`;
+            const expectedBody = `Asana: https://app.asana.com/0/${mockAsanaProject}/${taskId}/f \n\n ----- \n${mockGithubPrData.data.body}`;
             expect(mockOctokitRequest).toHaveBeenCalledWith(
                 'PATCH /repos/{owner}/{repo}/pulls/{pull_number}',
                 expect.objectContaining({
@@ -1234,6 +1234,88 @@ describe('GitHub Asana Sync Action', () => {
             expect(yaml.load).not.toHaveBeenCalled();
             expect(core.setOutput).not.toHaveBeenCalled(); // no userNotFound, so callers don't fall back
             expect(core.setFailed).toHaveBeenCalledWith(error);
+        });
+    });
+
+    describe('trigger-phrase with several phrases', () => {
+        const bothPhrases = 'Task/Issue URL:\nAsana:';
+        const addedTaskIds = () => mockAsanaClient.tasks.addProjectForTask.mock.calls.map((call) => call[1]);
+
+        const runAddProject = async (body, triggerPhrase) => {
+            github.context.payload.pull_request.body = body;
+            mockGetInput({
+                action: 'add-task-asana-project',
+                'asana-pat': 'mock-asana-pat',
+                'asana-project': mockAsanaProject,
+                'trigger-phrase': triggerPhrase,
+            });
+            await action();
+        };
+
+        it('finds a task linked only by Asana:', async () => {
+            await runAddProject('Asana: https://app.asana.com/1/137249556945/project/1111/task/2222', bothPhrases);
+
+            expect(addedTaskIds()).toEqual(['2222']);
+            expect(core.setFailed).not.toHaveBeenCalled();
+        });
+
+        it('finds a task linked only by Task/Issue URL:', async () => {
+            await runAddProject('Task/Issue URL: https://app.asana.com/0/1111/2222/f', bothPhrases);
+
+            expect(addedTaskIds()).toEqual(['2222']);
+        });
+
+        it('returns one id when both lines link the same task', async () => {
+            await runAddProject(
+                'Asana: https://app.asana.com/1/137249556945/project/1111/task/2222\nTask/Issue URL: https://app.asana.com/0/1111/2222/f',
+                bothPhrases,
+            );
+
+            expect(addedTaskIds()).toEqual(['2222']);
+        });
+
+        it('returns both ids when the lines link different tasks', async () => {
+            await runAddProject(
+                'Asana: https://app.asana.com/0/1111/2222/f\nTask/Issue URL: https://app.asana.com/0/1111/3333/f',
+                bothPhrases,
+            );
+
+            expect(addedTaskIds()).toEqual(['2222', '3333']);
+        });
+
+        it('ignores links after a phrase not in the list', async () => {
+            await runAddProject('See https://app.asana.com/0/1111/2222/f', bothPhrases);
+
+            expect(addedTaskIds()).toEqual([]);
+            expect(core.setFailed).toHaveBeenCalledWith('No valid task IDs provided');
+        });
+
+        it('ignores blank lines and surrounding whitespace in the phrase list', async () => {
+            await runAddProject('Asana: https://app.asana.com/0/1111/2222/f', '\n  Task/Issue URL:  \n\n Asana: \n');
+
+            expect(addedTaskIds()).toEqual(['2222']);
+        });
+
+        it('matches a phrase literally rather than as a regex', async () => {
+            await runAddProject('Task-Issue URL: https://app.asana.com/0/1111/2222/f', 'Task.Issue URL:');
+
+            expect(addedTaskIds()).toEqual([]);
+        });
+
+        it('dedupes a task linked twice under a single phrase', async () => {
+            await runAddProject('Asana: https://app.asana.com/0/1111/2222/f\nAsana: https://app.asana.com/0/1111/2222/f', 'Asana:');
+
+            expect(addedTaskIds()).toEqual(['2222']);
+        });
+
+        it('still matches Issue URL: inside a Task/Issue URL: line (privacy-review)', async () => {
+            github.context.payload.pull_request.body = 'Task/Issue URL: https://app.asana.com/0/1111/2222/f';
+            github.context.payload.issue = undefined;
+            mockGetInput({ action: 'find-asana-task-id', 'trigger-phrase': 'Issue URL:\nAsana:' });
+
+            await action();
+
+            expect(core.setOutput).toHaveBeenCalledWith('asanaTaskId', '2222');
         });
     });
 
