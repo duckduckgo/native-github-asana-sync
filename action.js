@@ -16,6 +16,10 @@ function buildAsanaClient() {
     // Add default headers for v3 API
     client.defaultHeaders['asana-enable'] = 'new-sections,string_ids';
 
+    if (typeof client.callApi === 'function' && !client.callApi.rateLimited) {
+        client.callApi = withAsanaRateLimit(client.callApi.bind(client));
+    }
+
     // Return an object that mimics the v1 API structure for backward compatibility
     return {
         tasks: new asana.TasksApi(),
@@ -23,6 +27,46 @@ function buildAsanaClient() {
         sections: new asana.SectionsApi(),
         users: new asana.UsersApi(),
     };
+}
+
+const ASANA_MIN_REQUEST_INTERVAL_MS = 100;
+const ASANA_MAX_RETRIES = 5;
+const ASANA_DEFAULT_RETRY_AFTER_SECONDS = 10;
+const ASANA_MAX_RETRY_AFTER_SECONDS = 60;
+
+function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Spaces out Asana requests and retries on HTTP 429, waiting for the `Retry-After` header.
+// See https://developers.asana.com/docs/rate-limits
+function withAsanaRateLimit(callApi, wait = sleep) {
+    let nextRequestAt = 0;
+
+    async function rateLimitedCallApi(...args) {
+        for (let attempt = 0; ; attempt++) {
+            const delay = nextRequestAt - Date.now();
+            nextRequestAt = Math.max(Date.now(), nextRequestAt) + ASANA_MIN_REQUEST_INTERVAL_MS;
+            if (delay > 0) {
+                await wait(delay);
+            }
+
+            try {
+                return await callApi(...args);
+            } catch (error) {
+                if (error?.status !== 429 || attempt >= ASANA_MAX_RETRIES) {
+                    throw error;
+                }
+                const retryAfter = Number(error.response?.headers?.['retry-after']);
+                const seconds = Math.min(retryAfter > 0 ? retryAfter : ASANA_DEFAULT_RETRY_AFTER_SECONDS, ASANA_MAX_RETRY_AFTER_SECONDS);
+                console.info(`Asana rate limit hit, retrying in ${seconds}s (retry ${attempt + 1}/${ASANA_MAX_RETRIES})`);
+                nextRequestAt = Math.max(nextRequestAt, Date.now() + seconds * 1000);
+            }
+        }
+    }
+
+    rateLimitedCallApi.rateLimited = true;
+    return rateLimitedCallApi;
 }
 
 // Without `baseUrl` the client talks to github.com. Pass `github.context.apiUrl`
@@ -253,6 +297,29 @@ async function notifyPRApproved() {
     return comments;
 }
 
+// Lists the incomplete tasks already in the section (or the project when no section is given),
+// so tasks already there don't cost one request each. Returns an empty set if the listing fails.
+async function listIncompleteTaskIds(client, projectId, sectionId) {
+    const taskIds = new Set();
+    try {
+        let offset;
+        do {
+            const opts = { completed_since: 'now', limit: 100, ...(offset && { offset }) };
+            const page = sectionId
+                ? await client.tasks.getTasksForSection(sectionId, opts)
+                : await client.tasks.getTasksForProject(projectId, opts);
+            for (const task of page.data) {
+                taskIds.add(task.gid);
+            }
+            offset = page.next_page?.offset;
+        } while (offset);
+    } catch (error) {
+        console.warn(`Could not list existing tasks, adding all of them: ${formatErrorMessage(error)}`);
+        taskIds.clear();
+    }
+    return taskIds;
+}
+
 async function addTaskToAsanaProject() {
     const client = buildAsanaClient();
 
@@ -266,8 +333,14 @@ async function addTaskToAsanaProject() {
         return;
     }
 
+    const existingTaskIds = await listIncompleteTaskIds(client, projectId, sectionId);
+
     const failures = [];
     for (const taskId of taskIds) {
+        if (existingTaskIds.has(taskId)) {
+            console.info(`Task ${taskId} is already in ${sectionId ? `section ${sectionId}` : `project ${projectId}`}, skipping`);
+            continue;
+        }
         console.info(`Adding task ${taskId} to project ${projectId}`);
         const result = await addTaskToProject(client, taskId, projectId, sectionId);
         if (!result) {
@@ -359,7 +432,7 @@ async function addTaskToProject(client, taskId, projectId, sectionId) {
             console.error('rejecting promise', error);
         }
     } else {
-        console.info(`adding asana task to top of section ${sectionId} in project ${projectId}`);
+        console.info(`adding asana task to section ${sectionId} in project ${projectId}`);
         try {
             const body = {
                 data: {
@@ -1164,4 +1237,5 @@ async function buildReviewRerequestComment() {
 module.exports = {
     action,
     default: action,
+    withAsanaRateLimit,
 };

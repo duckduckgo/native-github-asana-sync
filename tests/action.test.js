@@ -6,7 +6,7 @@ const yaml = require('js-yaml');
 const { Client4 } = require('@mattermost/client');
 
 // Import the function to test
-const { action } = require('../action');
+const { action, withAsanaRateLimit } = require('../action');
 
 // --- Mock Data ---
 
@@ -102,6 +102,7 @@ const mockAsanaClient = {
         addProjectForTask: jest.fn().mockResolvedValue({}),
         updateTask: jest.fn().mockResolvedValue({}),
         getTasksForSection: jest.fn().mockResolvedValue({ data: [] }), // Default: no existing tasks
+        getTasksForProject: jest.fn().mockResolvedValue({ data: [] }),
         getTask: jest.fn().mockResolvedValue(mockAsanaTask),
     },
     sections: {
@@ -672,10 +673,137 @@ describe('GitHub Asana Sync Action', () => {
             expect(mockAsanaClient.tasks.addProjectForTask).toHaveBeenCalledTimes(3);
             expect(core.setFailed).toHaveBeenCalledWith(`Failed to add the following tasks to project ${mockAsanaProject}: task-def`);
         });
+
+        it('should skip tasks already in the section', async () => {
+            mockGetInput({
+                action: 'add-task-asana-project',
+                'asana-pat': 'mock-asana-pat',
+                'asana-project': mockAsanaProject,
+                'asana-section': mockAsanaSection,
+                'asana-task-id': 'task-abc, task-def, task-ghi',
+            });
+            mockAsanaClient.tasks.getTasksForSection
+                .mockResolvedValueOnce({ data: [{ gid: 'task-abc' }], next_page: { offset: 'page-2' } })
+                .mockResolvedValueOnce({ data: [{ gid: 'task-ghi' }], next_page: null });
+
+            await action();
+
+            expect(mockAsanaClient.tasks.getTasksForSection).toHaveBeenNthCalledWith(1, mockAsanaSection, {
+                completed_since: 'now',
+                limit: 100,
+            });
+            expect(mockAsanaClient.tasks.getTasksForSection).toHaveBeenNthCalledWith(2, mockAsanaSection, {
+                completed_since: 'now',
+                limit: 100,
+                offset: 'page-2',
+            });
+            expect(mockAsanaClient.tasks.getTasksForProject).not.toHaveBeenCalled();
+            expect(mockAsanaClient.tasks.addProjectForTask).toHaveBeenCalledTimes(1);
+            expect(mockAsanaClient.tasks.addProjectForTask).toHaveBeenCalledWith(
+                { data: { project: mockAsanaProject, section: mockAsanaSection } },
+                'task-def',
+                {},
+            );
+            expect(core.setFailed).not.toHaveBeenCalled();
+        });
+
+        it('should move a task that is in the project but in another section', async () => {
+            mockGetInput({
+                action: 'add-task-asana-project',
+                'asana-pat': 'mock-asana-pat',
+                'asana-project': mockAsanaProject,
+                'asana-section': mockAsanaSection,
+                'asana-task-id': 'task-abc',
+            });
+            // task-abc is in the project, but the target section only holds another task
+            mockAsanaClient.tasks.getTasksForSection.mockResolvedValueOnce({ data: [{ gid: 'task-other' }] });
+
+            await action();
+
+            expect(mockAsanaClient.tasks.getTasksForProject).not.toHaveBeenCalled();
+            expect(mockAsanaClient.tasks.addProjectForTask).toHaveBeenCalledWith(
+                { data: { project: mockAsanaProject, section: mockAsanaSection } },
+                'task-abc',
+                {},
+            );
+        });
+
+        it('should not fail when every task is already in the section', async () => {
+            mockGetInput({
+                action: 'add-task-asana-project',
+                'asana-pat': 'mock-asana-pat',
+                'asana-project': mockAsanaProject,
+                'asana-section': mockAsanaSection,
+                'asana-task-id': taskIdsToAdd,
+            });
+            mockAsanaClient.tasks.getTasksForSection.mockResolvedValueOnce({ data: [{ gid: 'task-abc' }, { gid: 'task-def' }] });
+
+            await action();
+
+            expect(mockAsanaClient.tasks.addProjectForTask).not.toHaveBeenCalled();
+            expect(core.setFailed).not.toHaveBeenCalled();
+        });
+
+        it('should skip tasks already in the project when no section is given', async () => {
+            mockGetInput({
+                action: 'add-task-asana-project',
+                'asana-pat': 'mock-asana-pat',
+                'asana-project': mockAsanaProject,
+                'asana-task-id': taskIdsToAdd,
+            });
+            mockAsanaClient.tasks.getTasksForProject.mockResolvedValueOnce({ data: [{ gid: 'task-def' }] });
+
+            await action();
+
+            expect(mockAsanaClient.tasks.getTasksForProject).toHaveBeenCalledWith(mockAsanaProject, {
+                completed_since: 'now',
+                limit: 100,
+            });
+            expect(mockAsanaClient.tasks.addProjectForTask).toHaveBeenCalledTimes(1);
+            expect(mockAsanaClient.tasks.addProjectForTask).toHaveBeenCalledWith(
+                { data: { insert_after: null, project: mockAsanaProject } },
+                'task-abc',
+                {},
+            );
+        });
+
+        it('should add every task when listing existing tasks fails', async () => {
+            jest.spyOn(console, 'warn').mockImplementationOnce(() => {});
+            mockGetInput({
+                action: 'add-task-asana-project',
+                'asana-pat': 'mock-asana-pat',
+                'asana-project': mockAsanaProject,
+                'asana-section': mockAsanaSection,
+                'asana-task-id': taskIdsToAdd,
+            });
+            mockAsanaClient.tasks.getTasksForSection
+                .mockResolvedValueOnce({ data: [{ gid: 'task-abc' }], next_page: { offset: 'page-2' } })
+                .mockRejectedValueOnce(new Error('boom'));
+
+            await action();
+
+            expect(mockAsanaClient.tasks.addProjectForTask).toHaveBeenCalledTimes(2);
+            expect(core.setFailed).not.toHaveBeenCalled();
+        });
     });
 
     describe('action: update-task-custom-fields', () => {
         const taskIdsToUpdate = 'task-abc, task-def';
+
+        it('should update custom fields without checking project membership', async () => {
+            mockGetInput({
+                action: 'update-task-custom-fields',
+                'asana-pat': 'mock-asana-pat',
+                'asana-task-id': 'task-abc',
+                'asana-task-custom-fields': '{"1234567890":"option-gid"}',
+            });
+
+            await action();
+
+            expect(mockAsanaClient.tasks.getTasksForSection).not.toHaveBeenCalled();
+            expect(mockAsanaClient.tasks.getTasksForProject).not.toHaveBeenCalled();
+            expect(mockAsanaClient.tasks.updateTask).toHaveBeenCalledTimes(1);
+        });
 
         it('should update custom fields on each task', async () => {
             mockGetInput({
@@ -2235,5 +2363,86 @@ describe('GitHub Asana Sync Action', () => {
 
             expect(core.setFailed).toHaveBeenCalledWith(`unexpected action ${unknownAction}`);
         });
+    });
+});
+
+describe('withAsanaRateLimit', () => {
+    function rateLimitError(retryAfter) {
+        return { status: 429, response: { headers: retryAfter === undefined ? {} : { 'retry-after': retryAfter } } };
+    }
+
+    beforeEach(() => {
+        jest.spyOn(console, 'info').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        console.info.mockRestore();
+    });
+
+    it('retries on 429 after waiting for the Retry-After header', async () => {
+        const callApi = jest.fn().mockRejectedValueOnce(rateLimitError('10')).mockResolvedValueOnce('ok');
+        const wait = jest.fn().mockResolvedValue();
+
+        await expect(withAsanaRateLimit(callApi, wait)('path', 'POST')).resolves.toBe('ok');
+
+        expect(callApi).toHaveBeenCalledTimes(2);
+        expect(callApi).toHaveBeenLastCalledWith('path', 'POST');
+        expect(wait).toHaveBeenCalledTimes(1);
+        expect(wait.mock.calls[0][0]).toBeGreaterThan(9000);
+        expect(wait.mock.calls[0][0]).toBeLessThanOrEqual(10000);
+    });
+
+    it('waits 10 seconds when Retry-After is missing', async () => {
+        const callApi = jest.fn().mockRejectedValueOnce(rateLimitError()).mockResolvedValueOnce('ok');
+        const wait = jest.fn().mockResolvedValue();
+
+        await withAsanaRateLimit(callApi, wait)();
+
+        expect(wait.mock.calls[0][0]).toBeGreaterThan(9000);
+    });
+
+    it('waits at most 60 seconds per retry', async () => {
+        const callApi = jest.fn().mockRejectedValueOnce(rateLimitError('300')).mockResolvedValueOnce('ok');
+        const wait = jest.fn().mockResolvedValue();
+
+        await withAsanaRateLimit(callApi, wait)();
+
+        expect(wait.mock.calls[0][0]).toBeGreaterThan(59000);
+        expect(wait.mock.calls[0][0]).toBeLessThanOrEqual(60000);
+    });
+
+    it('gives up after 5 retries', async () => {
+        const error = rateLimitError('1');
+        const callApi = jest.fn().mockRejectedValue(error);
+        const wait = jest.fn().mockResolvedValue();
+
+        await expect(withAsanaRateLimit(callApi, wait)()).rejects.toBe(error);
+
+        expect(callApi).toHaveBeenCalledTimes(6);
+    });
+
+    it('does not retry other errors', async () => {
+        const error = { status: 404 };
+        const callApi = jest.fn().mockRejectedValue(error);
+        const wait = jest.fn().mockResolvedValue();
+
+        await expect(withAsanaRateLimit(callApi, wait)()).rejects.toBe(error);
+
+        expect(callApi).toHaveBeenCalledTimes(1);
+        expect(wait).not.toHaveBeenCalled();
+    });
+
+    it('spaces out back-to-back requests', async () => {
+        const callApi = jest.fn().mockResolvedValue('ok');
+        const wait = jest.fn().mockResolvedValue();
+        const rateLimited = withAsanaRateLimit(callApi, wait);
+
+        await rateLimited();
+        await rateLimited();
+
+        expect(callApi).toHaveBeenCalledTimes(2);
+        expect(wait).toHaveBeenCalledTimes(1);
+        expect(wait.mock.calls[0][0]).toBeGreaterThan(0);
+        expect(wait.mock.calls[0][0]).toBeLessThanOrEqual(100);
     });
 });
