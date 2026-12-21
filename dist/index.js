@@ -308,17 +308,17 @@ async function notifyPRApproved() {
 async function listIncompleteTaskIds(client, projectId, sectionId) {
     const taskIds = new Set();
     try {
-        let offset;
-        do {
-            const opts = { completed_since: 'now', limit: 100, ...(offset && { offset }) };
-            const page = sectionId
-                ? await client.tasks.getTasksForSection(sectionId, opts)
-                : await client.tasks.getTasksForProject(projectId, opts);
+        const opts = { completed_since: 'now', limit: 100 };
+        // The client returns a Collection: `data` holds one page, `nextPage()` resolves to { data: null } after the last one.
+        let page = sectionId
+            ? await client.tasks.getTasksForSection(sectionId, opts)
+            : await client.tasks.getTasksForProject(projectId, opts);
+        while (page.data) {
             for (const task of page.data) {
                 taskIds.add(task.gid);
             }
-            offset = page.next_page?.offset;
-        } while (offset);
+            page = await page.nextPage();
+        }
     } catch (error) {
         console.warn(`Could not list existing tasks, adding all of them: ${formatErrorMessage(error)}`);
         taskIds.clear();

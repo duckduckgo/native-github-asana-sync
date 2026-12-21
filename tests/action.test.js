@@ -93,6 +93,11 @@ jest.mock('@actions/github', () => ({
 }));
 
 // Mock asana
+// Mirrors the asana client's Collection: `data` is one page, `nextPage()` resolves to { data: null } after the last page.
+function asanaCollection(...pages) {
+    return pages.reduceRight((next, data) => ({ data, nextPage: jest.fn().mockResolvedValue(next) }), { data: null });
+}
+
 const mockAsanaClient = {
     stories: {
         createStoryForTask: jest.fn().mockResolvedValue(mockAsanaStory),
@@ -101,8 +106,8 @@ const mockAsanaClient = {
         createTask: jest.fn().mockResolvedValue(mockAsanaCreatedTask),
         addProjectForTask: jest.fn().mockResolvedValue({}),
         updateTask: jest.fn().mockResolvedValue({}),
-        getTasksForSection: jest.fn().mockResolvedValue({ data: [] }), // Default: no existing tasks
-        getTasksForProject: jest.fn().mockResolvedValue({ data: [] }),
+        getTasksForSection: jest.fn().mockResolvedValue(asanaCollection([])), // Default: no existing tasks
+        getTasksForProject: jest.fn().mockResolvedValue(asanaCollection([])),
         getTask: jest.fn().mockResolvedValue(mockAsanaTask),
     },
     sections: {
@@ -188,7 +193,7 @@ describe('GitHub Asana Sync Action', () => {
         });
         mockOctokitRequest.mockResolvedValue({}); // Default success for Octokit
         yaml.load.mockReturnValue(mockUserMap); // Default user map
-        mockAsanaClient.tasks.getTasksForSection.mockResolvedValue({ data: [] }); // Default: no tasks in section
+        mockAsanaClient.tasks.getTasksForSection.mockResolvedValue(asanaCollection([])); // Default: no tasks in section
         mockMattermostClientInstance.getChannelByName.mockResolvedValue(mockMattermostChannel); // Default: channel found
     });
 
@@ -682,21 +687,17 @@ describe('GitHub Asana Sync Action', () => {
                 'asana-section': mockAsanaSection,
                 'asana-task-id': 'task-abc, task-def, task-ghi',
             });
-            mockAsanaClient.tasks.getTasksForSection
-                .mockResolvedValueOnce({ data: [{ gid: 'task-abc' }], next_page: { offset: 'page-2' } })
-                .mockResolvedValueOnce({ data: [{ gid: 'task-ghi' }], next_page: null });
+            const firstPage = asanaCollection([{ gid: 'task-abc' }], [{ gid: 'task-ghi' }]);
+            mockAsanaClient.tasks.getTasksForSection.mockResolvedValueOnce(firstPage);
 
             await action();
 
-            expect(mockAsanaClient.tasks.getTasksForSection).toHaveBeenNthCalledWith(1, mockAsanaSection, {
+            expect(mockAsanaClient.tasks.getTasksForSection).toHaveBeenCalledTimes(1);
+            expect(mockAsanaClient.tasks.getTasksForSection).toHaveBeenCalledWith(mockAsanaSection, {
                 completed_since: 'now',
                 limit: 100,
             });
-            expect(mockAsanaClient.tasks.getTasksForSection).toHaveBeenNthCalledWith(2, mockAsanaSection, {
-                completed_since: 'now',
-                limit: 100,
-                offset: 'page-2',
-            });
+            expect(firstPage.nextPage).toHaveBeenCalledTimes(1);
             expect(mockAsanaClient.tasks.getTasksForProject).not.toHaveBeenCalled();
             expect(mockAsanaClient.tasks.addProjectForTask).toHaveBeenCalledTimes(1);
             expect(mockAsanaClient.tasks.addProjectForTask).toHaveBeenCalledWith(
@@ -716,7 +717,7 @@ describe('GitHub Asana Sync Action', () => {
                 'asana-task-id': 'task-abc',
             });
             // task-abc is in the project, but the target section only holds another task
-            mockAsanaClient.tasks.getTasksForSection.mockResolvedValueOnce({ data: [{ gid: 'task-other' }] });
+            mockAsanaClient.tasks.getTasksForSection.mockResolvedValueOnce(asanaCollection([{ gid: 'task-other' }]));
 
             await action();
 
@@ -736,7 +737,7 @@ describe('GitHub Asana Sync Action', () => {
                 'asana-section': mockAsanaSection,
                 'asana-task-id': taskIdsToAdd,
             });
-            mockAsanaClient.tasks.getTasksForSection.mockResolvedValueOnce({ data: [{ gid: 'task-abc' }, { gid: 'task-def' }] });
+            mockAsanaClient.tasks.getTasksForSection.mockResolvedValueOnce(asanaCollection([{ gid: 'task-abc' }, { gid: 'task-def' }]));
 
             await action();
 
@@ -751,7 +752,7 @@ describe('GitHub Asana Sync Action', () => {
                 'asana-project': mockAsanaProject,
                 'asana-task-id': taskIdsToAdd,
             });
-            mockAsanaClient.tasks.getTasksForProject.mockResolvedValueOnce({ data: [{ gid: 'task-def' }] });
+            mockAsanaClient.tasks.getTasksForProject.mockResolvedValueOnce(asanaCollection([{ gid: 'task-def' }]));
 
             await action();
 
@@ -776,9 +777,9 @@ describe('GitHub Asana Sync Action', () => {
                 'asana-section': mockAsanaSection,
                 'asana-task-id': taskIdsToAdd,
             });
-            mockAsanaClient.tasks.getTasksForSection
-                .mockResolvedValueOnce({ data: [{ gid: 'task-abc' }], next_page: { offset: 'page-2' } })
-                .mockRejectedValueOnce(new Error('boom'));
+            const firstPage = asanaCollection([{ gid: 'task-abc' }]);
+            firstPage.nextPage.mockRejectedValueOnce(new Error('boom'));
+            mockAsanaClient.tasks.getTasksForSection.mockResolvedValueOnce(firstPage);
 
             await action();
 
